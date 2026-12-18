@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Local Test <root@localhost>
+Date: Fri, 18 Dec 2026 00:00:00 +0800
+Subject: [PATCH] mt7925: disable runtime PM and deep sleep in AP mode
+
+---
+ mt7925/main.c | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+--- a/mt7925/main.c
++++ b/mt7925/main.c
+@@ -1869,6 +1869,13 @@
+ 
+ 	mt792x_mutex_acquire(dev);
+ 
++	/* AP mode must stay awake for beacons and client management frames */
++	dev->pm.enable = false;
++	dev->pm.ds_enable = false;
++	err = mt7925_mcu_set_deep_sleep(dev, false);
++	if (err)
++		goto out;
++
+ 	err = mt7925_mcu_add_bss_info(&dev->phy, mvif->bss_conf.mt76.ctx,
+ 				      link_conf, NULL, true);
+ 	if (err)
+@@ -1904,6 +1911,12 @@
+ 
+ 	mt792x_mutex_acquire(dev);
+ 
++	if (!(mt76_hw(dev)->conf.flags & IEEE80211_CONF_MONITOR)) {
++		dev->pm.enable = dev->pm.enable_user;
++		dev->pm.ds_enable = dev->pm.ds_enable_user;
++		mt7925_mcu_set_deep_sleep(dev, dev->pm.ds_enable);
++	}
++
+ 	err = mt7925_mcu_set_bss_pm(dev, link_conf, false);
+ 	if (err)
+ 		goto out;

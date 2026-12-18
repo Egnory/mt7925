@@ -1,0 +1,92 @@
+From dcc4a6dfd33ba5098294edf04d11bc9fae76b7e1 Mon Sep 17 00:00:00 2001
+From: Felix Fietkau <nbd@nbd.name>
+Date: Sun, 29 Nov 2026 20:31:16 +0100
+Subject: [PATCH] wifi: mt76: mt7925: send the HE capabilities of each link of
+ a peer
+
+mt7925_mcu_sta_he_tlv() passes the station to
+mt76_connac_mcu_sta_he_tlv_v2(), which reads the HE capabilities and the
+bandwidth of sta->deflink, the association link. mac80211 fills the
+capabilities of each link of an MLD peer from the elements of that link.
+STA_REC_HE_V2 of every other link thus carries the HE capabilities, MCS
+maps and bandwidth of the association link. A 5 GHz link of a peer that
+associated on 2.4 GHz, for example, gets no 160 MHz map.
+
+Take the HE capabilities and the bandwidth of the link station, like the
+other STA_REC TLVs of mt7925. mt7921 has one link per station and passes
+its deflink.
+
+Fixes: e2f10f5bdd68 ("wifi: mt76: mt7925: extend mt7925_mcu_sta_he_tlv for per-link STA")
+Link: https://patch.msgid.link/20261129193131.3367661-6-nbd@nbd.name
+Signed-off-by: Felix Fietkau <nbd@nbd.name>
+---
+ mt76_connac_mcu.c | 9 +++++----
+ mt76_connac_mcu.h | 3 ++-
+ mt7925/mcu.c      | 2 +-
+ 3 files changed, 8 insertions(+), 6 deletions(-)
+
+diff --git a/mt76_connac_mcu.c b/mt76_connac_mcu.c
+index ca9da81..cb8bc22 100644
+--- a/mt76_connac_mcu.c
++++ b/mt76_connac_mcu.c
+@@ -822,9 +822,10 @@ mt76_connac_mcu_sta_he_tlv(struct sk_buff *skb, struct ieee80211_sta *sta)
+ }
+ 
+ void
+-mt76_connac_mcu_sta_he_tlv_v2(struct sk_buff *skb, struct ieee80211_sta *sta)
++mt76_connac_mcu_sta_he_tlv_v2(struct sk_buff *skb,
++			      struct ieee80211_link_sta *link_sta)
+ {
+-	struct ieee80211_sta_he_cap *he_cap = &sta->deflink.he_cap;
++	struct ieee80211_sta_he_cap *he_cap = &link_sta->he_cap;
+ 	struct ieee80211_he_cap_elem *elem = &he_cap->he_cap_elem;
+ 	struct sta_rec_he_v2 *he;
+ 	struct tlv *tlv;
+@@ -835,7 +836,7 @@ mt76_connac_mcu_sta_he_tlv_v2(struct sk_buff *skb, struct ieee80211_sta *sta)
+ 	memcpy(he->he_phy_cap, elem->phy_cap_info, sizeof(he->he_phy_cap));
+ 	memcpy(he->he_mac_cap, elem->mac_cap_info, sizeof(he->he_mac_cap));
+ 
+-	switch (sta->deflink.bandwidth) {
++	switch (link_sta->bandwidth) {
+ 	case IEEE80211_STA_RX_BW_160:
+ 		if (elem->phy_cap_info[0] &
+ 		    IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_80PLUS80_MHZ_IN_5G)
+@@ -962,7 +963,7 @@ void mt76_connac_mcu_sta_tlv(struct mt76_phy *mphy, struct sk_buff *skb,
+ 	/* starec he */
+ 	if (sta->deflink.he_cap.has_he) {
+ 		mt76_connac_mcu_sta_he_tlv(skb, sta);
+-		mt76_connac_mcu_sta_he_tlv_v2(skb, sta);
++		mt76_connac_mcu_sta_he_tlv_v2(skb, &sta->deflink);
+ 		if (band == NL80211_BAND_6GHZ &&
+ 		    sta_state == MT76_STA_INFO_STATE_ASSOC) {
+ 			struct sta_rec_he_6g_capa *he_6g_capa;
+diff --git a/mt76_connac_mcu.h b/mt76_connac_mcu.h
+index 7e87df9..f529b41 100644
+--- a/mt76_connac_mcu.h
++++ b/mt76_connac_mcu.h
+@@ -2095,7 +2095,8 @@ void mt76_connac_mcu_wtbl_hdr_trans_tlv(struct sk_buff *skb,
+ int mt76_connac_mcu_sta_update_hdr_trans(struct mt76_dev *dev,
+ 					 struct ieee80211_vif *vif,
+ 					 struct mt76_wcid *wcid, int cmd);
+-void mt76_connac_mcu_sta_he_tlv_v2(struct sk_buff *skb, struct ieee80211_sta *sta);
++void mt76_connac_mcu_sta_he_tlv_v2(struct sk_buff *skb,
++				   struct ieee80211_link_sta *link_sta);
+ u8 mt76_connac_get_phy_mode_v2(struct mt76_phy *mphy, struct ieee80211_vif *vif,
+ 			       enum nl80211_band band,
+ 			       struct ieee80211_link_sta *link_sta);
+diff --git a/mt7925/mcu.c b/mt7925/mcu.c
+index d589a70..0bae2ff 100644
+--- a/mt7925/mcu.c
++++ b/mt7925/mcu.c
+@@ -1926,7 +1926,7 @@ mt7925_mcu_sta_he_tlv(struct sk_buff *skb, struct ieee80211_link_sta *link_sta)
+ 	if (!link_sta->he_cap.has_he)
+ 		return;
+ 
+-	mt76_connac_mcu_sta_he_tlv_v2(skb, link_sta->sta);
++	mt76_connac_mcu_sta_he_tlv_v2(skb, link_sta);
+ }
+ 
+ static void
+-- 
+2.50.2
+

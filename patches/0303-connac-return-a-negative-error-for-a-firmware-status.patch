@@ -1,0 +1,106 @@
+From b04a1bd9d57ca6d50e218685ca6f66179dcd00be Mon Sep 17 00:00:00 2001
+From: Felix Fietkau <nbd@nbd.name>
+Date: Tue, 17 Nov 2026 19:01:29 +0100
+Subject: [PATCH] wifi: mt76: connac: return a negative error for a firmware
+ status
+
+The parse_response functions of mt7615, mt7921 and mt7925 return the
+status of a UNI event unchanged, so callers that test for a negative
+return take a firmware failure as success. For example,
+mt76_connac_mcu_uni_add_dev() activates the BSS after the firmware
+failed the device activation.
+
+Return -EREMOTEIO for a non-zero status, and -ENOLINK for the WLAN
+failure status, which mt76_connac_mcu_bss_deact_err() ignores because
+the firmware also returns it for the deactivation of an inactive BSS.
+
+Fixes: df5ab0d58b2e ("mt76: mt7615: parse mcu return code for unified commands")
+Fixes: 1c099ab44727 ("mt76: mt7921: add MCU support")
+Fixes: c948b5da6bbe ("wifi: mt76: mt7925: add Mediatek Wi-Fi7 driver for mt7925 chips")
+Link: https://patch.msgid.link/20261117180134.2940930-14-nbd@nbd.name
+Signed-off-by: Felix Fietkau <nbd@nbd.name>
+---
+ mt7615/mcu.c      |  2 +-
+ mt76_connac_mcu.h | 14 +++++++++++++-
+ mt7921/mcu.c      |  3 ++-
+ mt7925/mcu.c      |  3 ++-
+ 4 files changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/mt7615/mcu.c b/mt7615/mcu.c
+index 152b751..5ff202f 100644
+--- a/mt7615/mcu.c
++++ b/mt7615/mcu.c
+@@ -178,7 +178,7 @@ int mt7615_mcu_parse_response(struct mt76_dev *mdev, int cmd,
+ 			return -EMSGSIZE;
+ 		skb_pull(skb, sizeof(*rxd));
+ 		event = (struct mt76_connac_mcu_uni_event *)skb->data;
+-		ret = le32_to_cpu(event->status);
++		ret = mt76_connac_mcu_status_err(le32_to_cpu(event->status));
+ 	} else if (cmd == MCU_CE_QUERY(REG_READ)) {
+ 		struct mt76_connac_mcu_reg_event *event;
+ 
+diff --git a/mt76_connac_mcu.h b/mt76_connac_mcu.h
+index ef2e9ac..24d380e 100644
+--- a/mt76_connac_mcu.h
++++ b/mt76_connac_mcu.h
+@@ -1963,10 +1963,22 @@ mt76_connac_mcu_get_wlan_idx(struct mt76_dev *dev, struct mt76_wcid *wcid,
+ 
+ #define MT76_CONNAC_MCU_STATUS_WLAN_FAILURE	0xc0000001
+ 
++static inline int
++mt76_connac_mcu_status_err(u32 status)
++{
++	if (!status)
++		return 0;
++
++	if (status == MT76_CONNAC_MCU_STATUS_WLAN_FAILURE)
++		return -ENOLINK;
++
++	return -EREMOTEIO;
++}
++
+ static inline int
+ mt76_connac_mcu_bss_deact_err(struct mt76_dev *mdev, int err, bool enable)
+ {
+-	if (err != (int)MT76_CONNAC_MCU_STATUS_WLAN_FAILURE)
++	if (err != -ENOLINK)
+ 		return err;
+ 
+ 	/* Ignore wlan_failure state false alarm when deactivating an
+diff --git a/mt7921/mcu.c b/mt7921/mcu.c
+index 34f9ea0..d295dee 100644
+--- a/mt7921/mcu.c
++++ b/mt7921/mcu.c
+@@ -62,10 +62,11 @@ int mt7921_mcu_parse_response(struct mt76_dev *mdev, int cmd,
+ 
+ 		skb_pull(skb, sizeof(*rxd));
+ 		event = (struct mt76_connac_mcu_uni_event *)skb->data;
+-		ret = le32_to_cpu(event->status);
+ 		/* skip invalid event */
+ 		if (mcu_cmd != event->cid)
+ 			ret = -EAGAIN;
++		else
++			ret = mt76_connac_mcu_status_err(le32_to_cpu(event->status));
+ 	} else if (cmd == MCU_CE_QUERY(REG_READ)) {
+ 		struct mt76_connac_mcu_reg_event *event;
+ 
+diff --git a/mt7925/mcu.c b/mt7925/mcu.c
+index 284c8cd..e2faa60 100644
+--- a/mt7925/mcu.c
++++ b/mt7925/mcu.c
+@@ -77,10 +77,11 @@ int mt7925_mcu_parse_response(struct mt76_dev *mdev, int cmd,
+ 
+ 		skb_pull(skb, sizeof(*rxd));
+ 		event = (struct mt7925_mcu_uni_event *)skb->data;
+-		ret = le32_to_cpu(event->status);
+ 		/* skip invalid event */
+ 		if (mcu_cmd != event->cid)
+ 			ret = -EAGAIN;
++		else
++			ret = mt76_connac_mcu_status_err(le32_to_cpu(event->status));
+ 	} else {
+ 		skb_pull(skb, sizeof(*rxd));
+ 	}
+-- 
+2.50.2
+

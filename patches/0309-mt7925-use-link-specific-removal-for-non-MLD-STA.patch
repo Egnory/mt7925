@@ -1,0 +1,43 @@
+From 9342a017992db3f6ca301412f4c329b3961cb621 Mon Sep 17 00:00:00 2001
+From: Sean Wang <sean.wang@mediatek.com>
+Date: Sat, 25 Apr 2026 14:50:01 -0500
+Subject: [PATCH] wifi: mt76: mt7925: use link-specific removal for non-MLD STA
+
+Use the default link removal path for non-MLD STA instead of the
+multi-link flow.
+
+Signed-off-by: Sean Wang <sean.wang@mediatek.com>
+Link: https://patch.msgid.link/20260425195011.790265-12-sean.wang@kernel.org
+Signed-off-by: Felix Fietkau <nbd@nbd.name>
+---
+ mt7925/main.c | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/mt7925/main.c b/mt7925/main.c
+index 5c4bf61..74d6549 100644
+--- a/mt7925/main.c
++++ b/mt7925/main.c
+@@ -1344,14 +1344,14 @@ void mt7925_mac_sta_remove(struct mt76_dev *mdev, struct ieee80211_vif *vif,
+ 	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
+ 	struct mt792x_sta *msta = (struct mt792x_sta *)sta->drv_priv;
+ 	struct mt792x_vif *mvif = (struct mt792x_vif *)vif->drv_priv;
+-	unsigned long rem;
+ 
+-	rem = ieee80211_vif_is_mld(vif) ? msta->valid_links : BIT(0);
+-
+-	mt7925_mac_sta_remove_links(dev, vif, sta, rem);
+-
+-	if (ieee80211_vif_is_mld(vif))
++	if (ieee80211_vif_is_mld(vif)) {
++		mt7925_mac_sta_remove_links(dev, vif, sta, msta->valid_links);
+ 		mt7925_mcu_del_dev(mdev, vif);
++	} else {
++		mt7925_mac_link_sta_remove(mdev, vif, &sta->deflink,
++					   &msta->deflink);
++	}
+ 
+ 	if (vif->type == NL80211_IFTYPE_STATION) {
+ 		mvif->wep_sta = NULL;
+-- 
+2.50.2
+
